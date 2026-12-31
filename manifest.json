@@ -1,0 +1,162 @@
+{
+  "id": "bark-notify",
+  "name": "Bark 手机通知",
+  "version": "2.0.0",
+  "description": "通过 Bark（自建或官方）把 Alma 的状态推送到 iPhone：回复完成、待回答问题、待审批。所有文案、触发条件与阈值均可配置。",
+  "author": { "name": "bluenight91" },
+  "main": "main.ts",
+  "engines": { "alma": ">=0.1.0" },
+  "type": "integration",
+  "permissions": ["notifications", "chat:read", "settings:write", "shell:execute", "network:fetch", "network:localhost"],
+  "activationEvents": ["onStartup"],
+  "contributes": {
+    "commands": [
+      { "id": "barkNotify.setup", "title": "Bark: 设置服务器与设备 Key" },
+      { "id": "barkNotify.configure", "title": "Bark: 直接写入服务器与 Key" },
+      { "id": "barkNotify.test", "title": "Bark: 发送测试推送" }
+    ],
+    "configuration": {
+      "title": "Bark 手机通知",
+      "properties": {
+        "barkNotify.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "总开关。关闭后不发送任何推送。"
+        },
+        "barkNotify.server": {
+          "type": "string",
+          "default": "https://api.day.app",
+          "description": "Bark 服务器地址。官方：https://api.day.app；自建：https://bark.example.com"
+        },
+        "barkNotify.group": {
+          "type": "string",
+          "default": "Alma",
+          "description": "Bark 通知分组（iOS 通知中心按组折叠）。留空则不分。"
+        },
+        "barkNotify.icon": {
+          "type": "string",
+          "default": "",
+          "description": "通知图标 URL（可选，iOS 15+）。"
+        },
+        "barkNotify.sound": {
+          "type": "string",
+          "default": "",
+          "description": "Bark 铃声名（如 minuet、bell、alarm）。留空用 Bark 默认铃声。"
+        },
+        "barkNotify.levelReply": {
+          "type": "string",
+          "default": "active",
+          "enum": ["active", "passive", "timeSensitive", "critical"],
+          "description": "「回复完成」推送的 Bark level。"
+        },
+        "barkNotify.levelUrgent": {
+          "type": "string",
+          "default": "timeSensitive",
+          "enum": ["active", "passive", "timeSensitive", "critical"],
+          "description": "「待回答 / 待审批」推送的 Bark level（默认 timeSensitive，可穿透专注模式）。"
+        },
+        "barkNotify.urlTemplate": {
+          "type": "string",
+          "default": "alma://thread/{threadId}",
+          "description": "点击通知跳转的 URL 模板，可用 {threadId}、{thread}。留空则不可点击跳转。"
+        },
+        "barkNotify.notifyReplies": {
+          "type": "boolean",
+          "default": true,
+          "description": "回复完成时推送。"
+        },
+        "barkNotify.notifyQuestions": {
+          "type": "boolean",
+          "default": true,
+          "description": "出现待回答问题（AskUserQuestion）时推送。"
+        },
+        "barkNotify.notifyApprovals": {
+          "type": "boolean",
+          "default": true,
+          "description": "出现待审批的工具调用时推送。"
+        },
+        "barkNotify.onlyWhenAway": {
+          "type": "boolean",
+          "default": true,
+          "description": "仅当你不在电脑前（或正在用手机）时推送；关闭则一律推送。"
+        },
+        "barkNotify.idleSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 0,
+          "description": "电脑键鼠闲置超过这么多秒，视为「不在电脑前」。"
+        },
+        "barkNotify.phoneRecentSeconds": {
+          "type": "number",
+          "default": 120,
+          "minimum": 0,
+          "description": "手机最近这么多秒内与这台电脑通信过，视为「正在用手机」。"
+        },
+        "barkNotify.phoneSendWindowSeconds": {
+          "type": "number",
+          "default": 20,
+          "minimum": 0,
+          "description": "发消息时手机在这么多秒内有请求，就把这一轮标记为「手机发起」。"
+        },
+        "barkNotify.turnTtlMinutes": {
+          "type": "number",
+          "default": 60,
+          "minimum": 1,
+          "description": "「手机发起的一轮」标记的有效期（分钟）。一轮可能跑很久。"
+        },
+        "barkNotify.pollSeconds": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "description": "轮询待回答问题 / 待审批的间隔（秒）。"
+        },
+        "barkNotify.previewLength": {
+          "type": "number",
+          "default": 140,
+          "minimum": 20,
+          "description": "回复正文预览的最大字数。"
+        },
+        "barkNotify.replyTitle": {
+          "type": "string",
+          "default": "{thread}",
+          "description": "回复完成的推送标题模板。可用变量：{thread} {threadId} {model} {provider}"
+        },
+        "barkNotify.replyBody": {
+          "type": "string",
+          "default": "{content}",
+          "description": "回复完成的推送正文模板。可用变量：{content} {thread} {threadId} {model} {provider}"
+        },
+        "barkNotify.questionTitle": {
+          "type": "string",
+          "default": "{thread}",
+          "description": "待回答问题的推送标题模板。可用变量：{thread} {threadId} {count}"
+        },
+        "barkNotify.questionBody": {
+          "type": "string",
+          "default": "{header} — {question}",
+          "description": "待回答问题的推送正文模板。可用变量：{header} {question} {thread} {threadId} {count}"
+        },
+        "barkNotify.approvalTitle": {
+          "type": "string",
+          "default": "{thread}",
+          "description": "待审批的推送标题模板。可用变量：{thread} {threadId}"
+        },
+        "barkNotify.approvalBody": {
+          "type": "string",
+          "default": "{title} — {message}",
+          "description": "待审批的推送正文模板。可用变量：{title} {message} {thread} {threadId}"
+        },
+        "barkNotify.testTitle": {
+          "type": "string",
+          "default": "Alma 测试推送",
+          "description": "「发送测试推送」命令的标题。"
+        },
+        "barkNotify.testBody": {
+          "type": "string",
+          "default": "如果你收到这条，说明 Bark 通道已通。",
+          "description": "「发送测试推送」命令的正文。"
+        }
+      }
+    }
+  }
+}
