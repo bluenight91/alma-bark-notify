@@ -33,7 +33,7 @@
         "barkNotify.deviceKey": {
           "type": "string",
           "default": "",
-          "description": "Bark Device Key（Bark App 首页显示的那串）。推荐留空，改用命令「Bark: 设置服务器与设备 Key」写入加密存储（storage.secrets，键名 barkKey）；只有填在这里才会以明文保存在 Alma 设置里。"
+          "description": "Bark Device Key（Bark App 首页显示的那串）。推荐留空，改用命令写入加密存储（storage.secrets，键名 barkKey）：按 Cmd+K 打开命令面板，在「Plugin commands」分组里选「Bark: 设置服务器与设备 Key」。只有填在这里才会以明文保存在 Alma 设置里。"
         },
         "barkNotify.group": {
           "type": "string",
@@ -93,7 +93,7 @@
         "barkNotify.encryptKey": {
           "type": "string",
           "default": "",
-          "description": "推送加密的 KEY，需与 Bark App → 推送加密 里的 KEY 完全一致。长度：AES128=16、AES192=24、AES256=32 位。推荐留空，改用命令「Bark: 设置推送加密」写入加密存储（storage.secrets，键名 barkEncryptKey）；填在这里会以明文保存在 Alma 设置里。"
+          "description": "推送加密的 KEY，需与 Bark App → 推送加密 里的 KEY 完全一致。长度：AES128=16、AES192=24、AES256=32 位。推荐留空，改用命令写入加密存储（storage.secrets，键名 barkEncryptKey）：按 Cmd+K 打开命令面板，在「Plugin commands」分组里选「Bark: 设置推送加密」。填在这里会以明文保存在 Alma 设置里。"
         },
         "barkNotify.encryptIv": {
           "type": "string",

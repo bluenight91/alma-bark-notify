@@ -38,12 +38,42 @@ git clone https://github.com/bluenight91/alma-bark-notify.git \
 **推荐做法：设置面板里这三个字段全部留空，用命令把值写进 `storage.secrets`。**
 运行时优先用面板里的值；面板留空就自动用加密存储里的值。
 
+#### 怎么运行插件命令（第一次用看这里）
+
+Alma 的插件命令**不在设置页面里**，而是在**命令面板**：
+
+1. 在 Alma 里按 **Cmd+K**（Windows/Linux 是 Ctrl+K），或点侧边栏顶部的 **Search**
+2. 在弹出的框里输入 `bark`
+3. 结果里有一个 **「Plugin commands」** 分组，下面就是本插件的命令：
+   - `Bark: 设置服务器与设备 Key`
+   - `Bark: 设置推送加密`
+   - `Bark: 发送测试推送`
+   - `Bark: 把面板里的 Key 搬进加密存储`
+4. 回车执行。带输入框的命令会依次弹窗问你（服务器地址、Device Key、算法、Key、IV…），
+   按提示填完即可，**不需要记参数**。
+
+> 想快一点的话，也可以在设置页里直接把 key 填进面板字段——代价是明文保存。
+
+#### `storage.secrets` 到底存在哪
+
+它是 Alma 插件 API 的加密存储（`context.storage.secrets`），落盘位置：
+
+```
+~/Library/Application Support/alma/plugin-storage/bark-notify/secrets.json
+```
+
+- 文件是 `{"format":"alma-safestorage-v1","data":"…"}` 的密文结构，**内容已加密**，
+  用文本编辑器打开看不到 key 明文
+- 文件权限 600，只有你自己的账户能读
+- 键名：`barkServer`、`barkKey`、`barkEncryptKey`、`barkEncryptIv`
+- 不要手工编辑这个文件——用上面的命令写
+
 #### 手动写入 `storage.secrets`
 
 Alma 没有「直接写 secret」的 HTTP 接口，必须通过插件命令调
 `context.storage.secrets.set(...)`。所以有两条可执行的路径：
 
-**A. 命令面板（图形）** —— 在 Alma 里运行：
+**A. 命令面板（图形）** —— 见上，Cmd+K 输入 `bark`：
 
 | 命令 | 写入的 secret 键 |
 | --- | --- |
