@@ -26,29 +26,68 @@ git clone https://github.com/bluenight91/alma-bark-notify.git \
 
 ## 配置
 
-### 1. 填服务器与设备 Key
+### 0. Key 放哪里（先看这个）
 
-三种方式任选（**推荐用设置面板**，最直观）：
+插件有三样敏感值：**Device Key**、**加密 KEY**、**加密 IV**。它们有两条存放路径：
 
-**设置面板** —— Settings → Plugins → Bark 手机通知：
+| 路径 | 怎么填 | 安全性 | 面板里看得到吗 |
+| --- | --- | --- | --- |
+| **加密存储 `storage.secrets`（推荐）** | 用命令写入（见下） | 加密保存在 `plugin-storage/bark-notify/secrets.json` | 看不到（这是好事） |
+| 设置面板字段 | 直接在 Settings → Plugins 里填 | 明文存在 Alma 的插件设置里 | 看得到 |
 
-| 字段 | 说明 |
+**推荐做法：设置面板里这三个字段全部留空，用命令把值写进 `storage.secrets`。**
+运行时优先用面板里的值；面板留空就自动用加密存储里的值。
+
+#### 手动写入 `storage.secrets`
+
+Alma 没有「直接写 secret」的 HTTP 接口，必须通过插件命令调
+`context.storage.secrets.set(...)`。所以有两条可执行的路径：
+
+**A. 命令面板（图形）** —— 在 Alma 里运行：
+
+| 命令 | 写入的 secret 键 |
 | --- | --- |
-| `Server` | 官方 `https://api.day.app`，或自建的 `https://bark.example.com` |
-| `Device Key` | Bark App 首页显示的那串 key |
+| `Bark: 设置服务器与设备 Key` | `barkServer`、`barkKey` |
+| `Bark: 设置推送加密` | `barkEncryptKey`、`barkEncryptIv` |
 
-**图形界面命令** —— 在 Alma 里运行命令 **「Bark: 设置服务器与设备 Key」**，依次输入服务器地址与 Device Key。
-
-**命令行**（脚本化）：
+**B. 命令行（脚本化）** —— 调 Alma 的本地 API：
 
 ```bash
-curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
+BASE=http://127.0.0.1:23001
+
+# Device Key → secret 键 barkKey
+curl -s -X POST "$BASE/api/plugins/execute-command" \
   -H 'Content-Type: application/json' \
   -d '{"commandId":"bark-notify.barkNotify.configure","args":["https://api.day.app","<device-key>"]}'
+
+# 加密配置 → secret 键 barkEncryptKey / barkEncryptIv
+# 第 5 个参数是 IV，留空则每次推送随机生成（推荐）
+curl -s -X POST "$BASE/api/plugins/execute-command" \
+  -H 'Content-Type: application/json' \
+  -d '{"commandId":"bark-notify.barkNotify.encryption","args":["AES256","CBC","pkcs7","<32位KEY>"]}'
 ```
 
-> Device Key 通过设置面板或命令写入时，会同时存一份到插件的加密存储
-> （`plugin-storage/bark-notify/secrets.json`）。设置面板里留空时自动回退到那份旧值。
+**如果你已经在设置面板里填过明文**，运行一次
+**「Bark: 把面板里的 Key 搬进加密存储」**（`barkNotify.migrateSecrets`）：
+它把面板里的 `deviceKey` / `encryptKey` / `encryptIv` 复制进 `storage.secrets`，
+然后把面板字段清空。之后 key 就只存在加密存储里了。
+
+对应的 secret 键名（排查时用）：
+
+| 用途 | secret 键 | 设置面板字段（可留空） |
+| --- | --- | --- |
+| Device Key | `barkKey` | `barkNotify.deviceKey` |
+| 加密 KEY | `barkEncryptKey` | `barkNotify.encryptKey` |
+| 加密 IV | `barkEncryptIv` | `barkNotify.encryptIv` |
+| 服务器 | `barkServer` | `barkNotify.server` |
+
+### 1. 填服务器与设备 Key
+
+**推荐**：用命令 **「Bark: 设置服务器与设备 Key」**，或上面 B 里的 curl。
+服务器地址也会写进设置面板的 `Server` 字段（它不是密钥，明文无妨）。
+
+**不想用命令**：直接在 Settings → Plugins → Bark 手机通知 里填 `Server` 和 `Device Key`。
+代价是 Device Key 会以明文存在 Alma 的设置里。
 
 ### 2. 测试
 
@@ -177,10 +216,9 @@ curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 ```
 
 **方式三：设置面板** —— 在 Settings → Plugins → Bark 手机通知 里改
-`Encrypt Enabled` / `Encrypt Algorithm` / `Encrypt Mode` / `Encrypt Padding`，
-以及 `Encrypt Key`、`Encrypt IV`。
-KEY / IV 也会同时存一份到插件的加密存储（`plugin-storage/bark-notify/secrets.json`）；
-设置面板里留空时回退到那份旧值。
+`Encrypt Enabled` / `Encrypt Algorithm` / `Encrypt Mode` / `Encrypt Padding`。
+`Encrypt Key` / `Encrypt IV` 这两个字段**推荐留空**：留空就用命令写进
+`storage.secrets` 的值（见「0. Key 放哪里」）。填在面板里会以明文保存。
 
 ### 配置项
 
@@ -190,8 +228,8 @@ KEY / IV 也会同时存一份到插件的加密存储（`plugin-storage/bark-no
 | `barkNotify.encryptAlgorithm` | `AES256` | `AES128` / `AES192` / `AES256` |
 | `barkNotify.encryptMode` | `CBC` | `CBC` / `ECB` / `GCM` |
 | `barkNotify.encryptPadding` | `pkcs7` | `pkcs7` / `noPadding` |
-| `barkNotify.encryptKey` | 空 | 加密 KEY，需与 Bark App 里完全一致 |
-| `barkNotify.encryptIv` | 空 | 加密 IV，建议留空（每次随机生成） |
+| `barkNotify.encryptKey` | 空 | 加密 KEY（明文覆盖项，推荐留空用 secret `barkEncryptKey`） |
+| `barkNotify.encryptIv` | 空 | 加密 IV（推荐留空：每次随机生成） |
 
 ### 行为说明
 
@@ -205,27 +243,38 @@ KEY / IV 也会同时存一份到插件的加密存储（`plugin-storage/bark-no
 
 ### 示例配置
 
+**推荐（key 在加密存储里，面板字段留空）**：
+
 ```json
 {
   "barkNotify.encryptEnabled": true,
   "barkNotify.encryptAlgorithm": "AES256",
   "barkNotify.encryptMode": "CBC",
-  "barkNotify.encryptPadding": "pkcs7",
+  "barkNotify.encryptPadding": "pkcs7"
+}
+```
+
+然后用命令写入 key：`barkNotify.encryption` 的 args 为
+`["AES256","CBC","pkcs7","<32位KEY>"]`。
+
+**不想用命令**才这样填（明文）：
+
+```json
+{
   "barkNotify.encryptKey": "<32位KEY>",
   "barkNotify.encryptIv": ""
 }
 ```
 
-> 也可以不填 `encryptKey`，改用命令写入加密存储（见上）。
-
 ## 命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `bark-notify.barkNotify.setup` | 弹窗设置服务器地址 + Device Key |
-| `bark-notify.barkNotify.configure` | 非交互写入，参数 `[server, key]` |
+| `bark-notify.barkNotify.setup` | 弹窗设置服务器地址 + Device Key（写入加密存储） |
+| `bark-notify.barkNotify.configure` | 非交互写入，参数 `[server, key]`（key 写入加密存储） |
 | `bark-notify.barkNotify.test` | 发一条测试推送 |
-| `bark-notify.barkNotify.encryption` | 设置推送加密（算法/模式/填充/KEY/IV）；传 `["clear"]` 可清除 |
+| `bark-notify.barkNotify.migrateSecrets` | 把设置面板里明文填的 key/iv 搬进加密存储并清空面板字段 |
+| `bark-notify.barkNotify.encryption` | 设置推送加密（算法/模式/填充/KEY/IV，写入加密存储）；传 `["clear"]` 可清除 |
 
 ## 工作原理
 

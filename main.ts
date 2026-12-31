@@ -130,21 +130,16 @@ export async function activate(context: any) {
         return DEFAULTS.server;
     }
 
-    // Device Key：设置面板里的值 > 旧版本写在 secret 里的值。
+    // Device Key：设置面板里的值（明文覆盖）> 加密存储（推荐，storage.secrets）。
     async function getKey(): Promise<string> {
         const fromSettings = String(settings.get<string>('barkNotify.deviceKey', '') ?? '').trim();
         if (fromSettings) return fromSettings;
         return ((await storage.secrets.get('barkKey')) || '').trim();
     }
 
+    // 命令只写加密存储，不再把 key 写进明文设置。
     async function saveKey(key: string) {
-        const k = key.trim();
-        await storage.secrets.set('barkKey', k);
-        try {
-            await settings.update('barkNotify.deviceKey', k);
-        } catch {
-            /* settings:write 未授予时只写 secret */
-        }
+        await storage.secrets.set('barkKey', key.trim());
     }
 
     async function saveServer(server: string) {
@@ -190,6 +185,7 @@ export async function activate(context: any) {
         return { algorithm, mode, padding, key, iv: mode === 'ECB' ? '' : iv };
     }
 
+    // 命令只写加密存储；设置面板里的 encryptKey / encryptIv 是明文覆盖项。
     async function saveEncryption(cfg: {
         algorithm?: string;
         mode?: string;
@@ -200,22 +196,8 @@ export async function activate(context: any) {
         if (cfg.algorithm !== undefined) await settings.update('barkNotify.encryptAlgorithm', cfg.algorithm);
         if (cfg.mode !== undefined) await settings.update('barkNotify.encryptMode', cfg.mode);
         if (cfg.padding !== undefined) await settings.update('barkNotify.encryptPadding', cfg.padding);
-        if (cfg.key !== undefined) {
-            await storage.secrets.set('barkEncryptKey', String(cfg.key).trim());
-            try {
-                await settings.update('barkNotify.encryptKey', String(cfg.key).trim());
-            } catch {
-                /* ignore */
-            }
-        }
-        if (cfg.iv !== undefined) {
-            await storage.secrets.set('barkEncryptIv', String(cfg.iv).trim());
-            try {
-                await settings.update('barkNotify.encryptIv', String(cfg.iv).trim());
-            } catch {
-                /* ignore */
-            }
-        }
+        if (cfg.key !== undefined) await storage.secrets.set('barkEncryptKey', String(cfg.key).trim());
+        if (cfg.iv !== undefined) await storage.secrets.set('barkEncryptIv', String(cfg.iv).trim());
     }
 
     // ── 模板 ────────────────────────────────────────────────────────────────
@@ -551,6 +533,33 @@ export async function activate(context: any) {
         },
     });
 
+    // 把设置面板里明文填写的 key / iv 搬进加密存储，并把面板字段清空。
+    // 面板里留空 → 运行时用 secret 里的值；这样 key 不再留在明文设置里。
+    const cmdMigrate = commands.register('barkNotify.migrateSecrets', {
+        title: 'Bark: 把面板里的 Key 搬进加密存储',
+        handler: async () => {
+            const moved: string[] = [];
+            const pairs: Array<[string, string]> = [
+                ['barkNotify.deviceKey', 'barkKey'],
+                ['barkNotify.encryptKey', 'barkEncryptKey'],
+                ['barkNotify.encryptIv', 'barkEncryptIv'],
+            ];
+            for (const [settingKey, secretKey] of pairs) {
+                const v = String(settings.get<string>(settingKey, '') ?? '').trim();
+                if (!v) continue;
+                await storage.secrets.set(secretKey, v);
+                await settings.update(settingKey, '');
+                moved.push(secretKey);
+            }
+            if (moved.length === 0) {
+                ui.showNotification('设置面板里没有可搬的 Key（可能已经在加密存储里了）', { type: 'info' });
+                return { ok: true, moved: [] };
+            }
+            ui.showNotification(`已搬进加密存储并清空面板字段：${moved.join(', ')}`, { type: 'success' });
+            return { ok: true, moved };
+        },
+    });
+
     const cmdTest = commands.register('barkNotify.test', {
         title: 'Bark: 发送测试推送',
         handler: async () => {
@@ -693,6 +702,7 @@ export async function activate(context: any) {
             cmdSetup?.dispose?.();
             cmdConfigure?.dispose?.();
             cmdTest?.dispose?.();
+            cmdMigrate?.dispose?.();
             cmdEncryption?.dispose?.();
         },
     };
