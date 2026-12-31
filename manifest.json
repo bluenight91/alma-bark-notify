@@ -1,7 +1,7 @@
 {
   "id": "bark-notify",
   "name": "Bark 手机通知",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "通过 Bark（自建或官方）把 Alma 的状态推送到 iPhone：回复完成、待回答问题、待审批。所有文案、触发条件与阈值均可配置，支持 Bark 官方推送加密。",
   "author": { "name": "bluenight91" },
   "main": "main.ts",
