@@ -28,14 +28,16 @@ git clone https://github.com/bluenight91/alma-bark-notify.git \
 
 ### 1. 填服务器与设备 Key
 
-两种方式任选：
+三种方式任选（**推荐用设置面板**，最直观）：
 
-**图形界面**（推荐）：在 Alma 里运行命令 **「Bark: 设置服务器与设备 Key」**，依次输入：
+**设置面板** —— Settings → Plugins → Bark 手机通知：
 
 | 字段 | 说明 |
 | --- | --- |
-| 服务器地址 | 官方 `https://api.day.app`，或自建的 `https://bark.example.com` |
-| Device Key | Bark App 首页显示的那串 key |
+| `Server` | 官方 `https://api.day.app`，或自建的 `https://bark.example.com` |
+| `Device Key` | Bark App 首页显示的那串 key |
+
+**图形界面命令** —— 在 Alma 里运行命令 **「Bark: 设置服务器与设备 Key」**，依次输入服务器地址与 Device Key。
 
 **命令行**（脚本化）：
 
@@ -45,7 +47,8 @@ curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
   -d '{"commandId":"bark-notify.barkNotify.configure","args":["https://api.day.app","<device-key>"]}'
 ```
 
-设备 Key 存在插件自己的加密存储里（`plugin-storage/bark-notify/secrets.json`），不会写进设置或代码。
+> Device Key 通过设置面板或命令写入时，会同时存一份到插件的加密存储
+> （`plugin-storage/bark-notify/secrets.json`）。设置面板里留空时自动回退到那份旧值。
 
 ### 2. 测试
 
@@ -174,9 +177,10 @@ curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 ```
 
 **方式三：设置面板** —— 在 Settings → Plugins → Bark 手机通知 里改
-`encryptEnabled` / `encryptAlgorithm` / `encryptMode` / `encryptPadding`。
-KEY 和 IV 只存在插件的加密 secret 存储里（`plugin-storage/bark-notify/secrets.json`），
-**不会**出现在设置面板或明文设置文件中，也不会进 Git 仓库。
+`Encrypt Enabled` / `Encrypt Algorithm` / `Encrypt Mode` / `Encrypt Padding`，
+以及 `Encrypt Key`、`Encrypt IV`。
+KEY / IV 也会同时存一份到插件的加密存储（`plugin-storage/bark-notify/secrets.json`）；
+设置面板里留空时回退到那份旧值。
 
 ### 配置项
 
@@ -186,6 +190,8 @@ KEY 和 IV 只存在插件的加密 secret 存储里（`plugin-storage/bark-noti
 | `barkNotify.encryptAlgorithm` | `AES256` | `AES128` / `AES192` / `AES256` |
 | `barkNotify.encryptMode` | `CBC` | `CBC` / `ECB` / `GCM` |
 | `barkNotify.encryptPadding` | `pkcs7` | `pkcs7` / `noPadding` |
+| `barkNotify.encryptKey` | 空 | 加密 KEY，需与 Bark App 里完全一致 |
+| `barkNotify.encryptIv` | 空 | 加密 IV，建议留空（每次随机生成） |
 
 ### 行为说明
 
@@ -204,11 +210,13 @@ KEY 和 IV 只存在插件的加密 secret 存储里（`plugin-storage/bark-noti
   "barkNotify.encryptEnabled": true,
   "barkNotify.encryptAlgorithm": "AES256",
   "barkNotify.encryptMode": "CBC",
-  "barkNotify.encryptPadding": "pkcs7"
+  "barkNotify.encryptPadding": "pkcs7",
+  "barkNotify.encryptKey": "<32位KEY>",
+  "barkNotify.encryptIv": ""
 }
 ```
 
-（KEY 与 IV 通过上面的命令写入 secret，不写在这里。）
+> 也可以不填 `encryptKey`，改用命令写入加密存储（见上）。
 
 ## 命令
 

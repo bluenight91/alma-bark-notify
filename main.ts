@@ -22,6 +22,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const DEFAULTS = {
     enabled: true,
     server: 'https://api.day.app',
+    deviceKey: '',
     group: 'Alma',
     icon: '',
     sound: '',
@@ -51,6 +52,8 @@ const DEFAULTS = {
     encryptAlgorithm: 'AES256',
     encryptMode: 'CBC',
     encryptPadding: 'pkcs7',
+    encryptKey: '',
+    encryptIv: '',
 } as const;
 
 type PushKind = 'reply' | 'question' | 'approval';
@@ -127,12 +130,21 @@ export async function activate(context: any) {
         return DEFAULTS.server;
     }
 
+    // Device Key：设置面板里的值 > 旧版本写在 secret 里的值。
     async function getKey(): Promise<string> {
+        const fromSettings = String(settings.get<string>('barkNotify.deviceKey', '') ?? '').trim();
+        if (fromSettings) return fromSettings;
         return ((await storage.secrets.get('barkKey')) || '').trim();
     }
 
     async function saveKey(key: string) {
-        await storage.secrets.set('barkKey', key.trim());
+        const k = key.trim();
+        await storage.secrets.set('barkKey', k);
+        try {
+            await settings.update('barkNotify.deviceKey', k);
+        } catch {
+            /* settings:write 未授予时只写 secret */
+        }
     }
 
     async function saveServer(server: string) {
@@ -145,15 +157,18 @@ export async function activate(context: any) {
     }
 
     // ── 推送加密配置 ────────────────────────────────────────────────────────
-    // 算法/模式/填充走 settings（可在设置面板改）；key 与 iv 只存加密 secret，
-    // 和 device key 一样不落进明文设置文件。
+    // 全部可在设置面板改（encryptKey / encryptIv 为空时回退到旧版 secret 里的值）。
     async function getEncryption(): Promise<EncryptionConfig | null> {
         if (!setting<boolean>('encryptEnabled')) return null;
         const algorithm = (str('encryptAlgorithm') || DEFAULTS.encryptAlgorithm).toUpperCase() as EncAlgorithm;
         const mode = (str('encryptMode') || DEFAULTS.encryptMode).toUpperCase() as EncMode;
         const padding = (str('encryptPadding') || DEFAULTS.encryptPadding) as EncPadding;
-        const key = ((await storage.secrets.get('barkEncryptKey')) || '').trim();
-        const iv = ((await storage.secrets.get('barkEncryptIv')) || '').trim();
+        const key =
+            String(settings.get<string>('barkNotify.encryptKey', '') ?? '').trim() ||
+            ((await storage.secrets.get('barkEncryptKey')) || '').trim();
+        const iv =
+            String(settings.get<string>('barkNotify.encryptIv', '') ?? '').trim() ||
+            ((await storage.secrets.get('barkEncryptIv')) || '').trim();
 
         if (!KEY_LENGTH[algorithm] || !(mode in IV_LENGTH) || !['pkcs7', 'noPadding'].includes(padding)) {
             logger.warn(`Bark 加密配置无效（algorithm=${algorithm} mode=${mode} padding=${padding}），回退明文推送`);
@@ -185,8 +200,22 @@ export async function activate(context: any) {
         if (cfg.algorithm !== undefined) await settings.update('barkNotify.encryptAlgorithm', cfg.algorithm);
         if (cfg.mode !== undefined) await settings.update('barkNotify.encryptMode', cfg.mode);
         if (cfg.padding !== undefined) await settings.update('barkNotify.encryptPadding', cfg.padding);
-        if (cfg.key !== undefined) await storage.secrets.set('barkEncryptKey', String(cfg.key).trim());
-        if (cfg.iv !== undefined) await storage.secrets.set('barkEncryptIv', String(cfg.iv).trim());
+        if (cfg.key !== undefined) {
+            await storage.secrets.set('barkEncryptKey', String(cfg.key).trim());
+            try {
+                await settings.update('barkNotify.encryptKey', String(cfg.key).trim());
+            } catch {
+                /* ignore */
+            }
+        }
+        if (cfg.iv !== undefined) {
+            await storage.secrets.set('barkEncryptIv', String(cfg.iv).trim());
+            try {
+                await settings.update('barkNotify.encryptIv', String(cfg.iv).trim());
+            } catch {
+                /* ignore */
+            }
+        }
     }
 
     // ── 模板 ────────────────────────────────────────────────────────────────

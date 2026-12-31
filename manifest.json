@@ -1,7 +1,7 @@
 {
   "id": "bark-notify",
   "name": "Bark 手机通知",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "通过 Bark（自建或官方）把 Alma 的状态推送到 iPhone：回复完成、待回答问题、待审批。所有文案、触发条件与阈值均可配置，支持 Bark 官方推送加密。",
   "author": { "name": "bluenight91" },
   "main": "main.ts",
@@ -28,6 +28,11 @@
           "type": "string",
           "default": "https://api.day.app",
           "description": "Bark 服务器地址。官方：https://api.day.app；自建：https://bark.example.com"
+        },
+        "barkNotify.deviceKey": {
+          "type": "string",
+          "default": "",
+          "description": "Bark Device Key（Bark App 首页显示的那串）。留空时回退到插件密钥存储里的旧值。"
         },
         "barkNotify.group": {
           "type": "string",
@@ -83,6 +88,16 @@
           "default": "pkcs7",
           "enum": ["pkcs7", "noPadding"],
           "description": "推送加密填充方式，需与 Bark App 里选择的一致。"
+        },
+        "barkNotify.encryptKey": {
+          "type": "string",
+          "default": "",
+          "description": "推送加密的 KEY，需与 Bark App → 推送加密 里的 KEY 完全一致。长度：AES128=16、AES192=24、AES256=32 位。"
+        },
+        "barkNotify.encryptIv": {
+          "type": "string",
+          "default": "",
+          "description": "推送加密的 IV。建议留空，由插件每次推送随机生成；要固定则填 16 位（CBC）或 12 位（GCM），ECB 不用。"
         },
         "barkNotify.notifyReplies": {
           "type": "boolean",
