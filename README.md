@@ -127,6 +127,89 @@ curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 | `barkNotify.pollSeconds` | `3` | 轮询待回答 / 待审批的间隔（秒） |
 | `barkNotify.previewLength` | `140` | 回复正文预览最大字数 |
 
+## 推送加密
+
+Bark 官方支持端到端加密：推送内容在离开这台电脑前就用你设定的密钥加密，
+Bark 服务器和 Apple APNs 都只能看到密文。开启后，本插件按 Bark 官方协议
+（`ciphertext` + `iv`）发送，**默认关闭，关闭时行为与旧版完全一致（明文推送）**。
+
+### 在 Bark App 里设置
+
+1. 打开 Bark App 首页 →「推送加密」→ 加密设置
+2. 选择算法（AES128 / AES192 / AES256）、模式（CBC / ECB / GCM）、填充（pkcs7）
+3. 填写 KEY（长度必须匹配：AES128 = 16 位，AES192 = 24 位，AES256 = 32 位）
+4. 保存
+
+> IV 长度由模式决定：CBC 需要 16 位，GCM 需要 12 位，ECB 不用 IV。
+> **IV 可以留空（推荐）**：Bark App 解密时以请求里带的 `iv` 为准
+> （官方 `CiphertextProcessor` 里就是 `if let iv { fields.iv = iv }`），
+> 留空时本插件每次推送随机生成一个 IV 并随请求发送，所以不需要和 App 里保存的 IV 对齐。
+> 只有想用固定 IV 时才填满对应位数。
+
+### 在插件里开启
+
+**方式一：图形界面** —— 运行命令 **「Bark: 设置推送加密」**，按提示依次选择
+算法 / 模式 / 填充，再填入 KEY（IV 可留空）。保存后自动开启 `barkNotify.encryptEnabled`。
+
+**方式二：命令行**（脚本化）：
+
+```bash
+# IV 留空 → 每次随机生成
+curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
+  -H 'Content-Type: application/json' \
+  -d '{"commandId":"bark-notify.barkNotify.encryption","args":["AES256","CBC","pkcs7","<32位KEY>"]}'
+
+# 也可以指定固定 IV（第 5 个参数）
+curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
+  -H 'Content-Type: application/json' \
+  -d '{"commandId":"bark-notify.barkNotify.encryption","args":["AES256","CBC","pkcs7","<32位KEY>","<16位IV>"]}'
+```
+
+清除已保存的密钥并关闭加密：
+
+```bash
+curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
+  -H 'Content-Type: application/json' \
+  -d '{"commandId":"bark-notify.barkNotify.encryption","args":["clear"]}'
+```
+
+**方式三：设置面板** —— 在 Settings → Plugins → Bark 手机通知 里改
+`encryptEnabled` / `encryptAlgorithm` / `encryptMode` / `encryptPadding`。
+KEY 和 IV 只存在插件的加密 secret 存储里（`plugin-storage/bark-notify/secrets.json`），
+**不会**出现在设置面板或明文设置文件中，也不会进 Git 仓库。
+
+### 配置项
+
+| 配置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `barkNotify.encryptEnabled` | `false` | 是否启用推送加密 |
+| `barkNotify.encryptAlgorithm` | `AES256` | `AES128` / `AES192` / `AES256` |
+| `barkNotify.encryptMode` | `CBC` | `CBC` / `ECB` / `GCM` |
+| `barkNotify.encryptPadding` | `pkcs7` | `pkcs7` / `noPadding` |
+
+### 行为说明
+
+- 开启且 Key 填写正确 → 请求体为 `{"device_key":"…","ciphertext":"…","iv":"…"}`，
+  其中 `ciphertext` 是整份推送 JSON（title / body / group / level / sound / icon / url）的密文。
+  `device_key` 留在外层，因为服务端要靠它查设备 token。
+- 未开启，或 Key 缺失、长度不符、IV 长度不符 → **自动回退明文推送**并记一条 warn 日志，
+  不会因为配置写错而发不出去。
+- GCM 模式的密文布局是 `base64(ciphertext ‖ authTag)`（16 字节 tag 拼在末尾），
+  与 Bark 官方 Node 示例一致；CBC/ECB 用 PKCS#7 填充。
+
+### 示例配置
+
+```json
+{
+  "barkNotify.encryptEnabled": true,
+  "barkNotify.encryptAlgorithm": "AES256",
+  "barkNotify.encryptMode": "CBC",
+  "barkNotify.encryptPadding": "pkcs7"
+}
+```
+
+（KEY 与 IV 通过上面的命令写入 secret，不写在这里。）
+
 ## 命令
 
 | 命令 | 作用 |
@@ -134,6 +217,7 @@ curl -s -X POST http://127.0.0.1:23001/api/plugins/execute-command \
 | `bark-notify.barkNotify.setup` | 弹窗设置服务器地址 + Device Key |
 | `bark-notify.barkNotify.configure` | 非交互写入，参数 `[server, key]` |
 | `bark-notify.barkNotify.test` | 发一条测试推送 |
+| `bark-notify.barkNotify.encryption` | 设置推送加密（算法/模式/填充/KEY/IV）；传 `["clear"]` 可清除 |
 
 ## 工作原理
 

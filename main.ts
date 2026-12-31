@@ -13,6 +13,7 @@
  */
 
 import { execSync } from 'node:child_process';
+import { createCipheriv, randomBytes } from 'node:crypto';
 
 const PORT = process.env.ALMA_PORT || '23001';
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -45,9 +46,63 @@ const DEFAULTS = {
     approvalBody: '{title} — {message}',
     testTitle: 'Alma 测试推送',
     testBody: '如果你收到这条，说明 Bark 通道已通。',
+    // ── 推送加密（Bark 官方「推送加密」）────────────────────────────────────
+    encryptEnabled: false,
+    encryptAlgorithm: 'AES256',
+    encryptMode: 'CBC',
+    encryptPadding: 'pkcs7',
 } as const;
 
 type PushKind = 'reply' | 'question' | 'approval';
+
+type EncAlgorithm = 'AES128' | 'AES192' | 'AES256';
+type EncMode = 'CBC' | 'ECB' | 'GCM';
+type EncPadding = 'pkcs7' | 'noPadding';
+
+interface EncryptionConfig {
+    algorithm: EncAlgorithm;
+    mode: EncMode;
+    padding: EncPadding;
+    key: string;
+    iv: string;
+}
+
+/** Bark App 里「推送加密」的算法/模式 → 密钥长度（字符数）与 IV 长度。 */
+const KEY_LENGTH: Record<EncAlgorithm, number> = { AES128: 16, AES192: 24, AES256: 32 };
+const IV_LENGTH: Record<EncMode, number> = { CBC: 16, ECB: 0, GCM: 12 };
+
+/**
+ * 按 Bark 官方「推送加密」协议加密一份推送 JSON。
+ * 返回 { ciphertext, iv }，其中 ciphertext 是 base64。
+ *   - CBC / ECB：PKCS#7 填充（或 noPadding）
+ *   - GCM：密文与 16 字节 authTag 拼接后 base64（与官方 Node 示例一致）
+ *
+ * IV：Bark App 解密时以请求里带的 iv 为准（CiphertextProcessor: `if let iv { fields.iv = iv }`），
+ * 所以留空时每次随机生成一个，既不用和 App 里保存的 IV 对齐，也更安全。
+ */
+export function encryptPush(json: string, cfg: EncryptionConfig): { ciphertext: string; iv: string } {
+    const bits = cfg.algorithm.slice(3); // 128 / 192 / 256
+    const mode = cfg.mode.toLowerCase();
+    const keyBuf = Buffer.from(cfg.key, 'utf8');
+    const ivLen = IV_LENGTH[cfg.mode];
+    // ECB 不用 IV；其余模式优先用配置里的固定 IV，留空则随机生成
+    const iv = cfg.mode === 'ECB' ? '' : (cfg.iv || randomBytes(ivLen).toString('hex').slice(0, ivLen));
+    const ivBuf = cfg.mode === 'ECB' ? null : Buffer.from(iv, 'utf8');
+
+    if (cfg.mode === 'GCM') {
+        const cipher = createCipheriv(`aes-${bits}-gcm`, keyBuf, ivBuf!, { authTagLength: 16 });
+        const encrypted = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        return { ciphertext: Buffer.concat([encrypted, tag]).toString('base64'), iv };
+    }
+
+    const cipher = createCipheriv(`aes-${bits}-${mode}`, keyBuf, ivBuf, {
+        // Node 的 autoPadding=false 即「不填充」
+        ...(cfg.padding === 'noPadding' ? { autoPadding: false } : {}),
+    } as any);
+    const encrypted = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
+    return { ciphertext: encrypted.toString('base64'), iv };
+}
 
 export async function activate(context: any) {
     const { logger, storage, settings, commands, ui, events, chat } = context;
@@ -87,6 +142,51 @@ export async function activate(context: any) {
         } catch {
             /* settings:write 未授予时只写 secret */
         }
+    }
+
+    // ── 推送加密配置 ────────────────────────────────────────────────────────
+    // 算法/模式/填充走 settings（可在设置面板改）；key 与 iv 只存加密 secret，
+    // 和 device key 一样不落进明文设置文件。
+    async function getEncryption(): Promise<EncryptionConfig | null> {
+        if (!setting<boolean>('encryptEnabled')) return null;
+        const algorithm = (str('encryptAlgorithm') || DEFAULTS.encryptAlgorithm).toUpperCase() as EncAlgorithm;
+        const mode = (str('encryptMode') || DEFAULTS.encryptMode).toUpperCase() as EncMode;
+        const padding = (str('encryptPadding') || DEFAULTS.encryptPadding) as EncPadding;
+        const key = ((await storage.secrets.get('barkEncryptKey')) || '').trim();
+        const iv = ((await storage.secrets.get('barkEncryptIv')) || '').trim();
+
+        if (!KEY_LENGTH[algorithm] || !(mode in IV_LENGTH) || !['pkcs7', 'noPadding'].includes(padding)) {
+            logger.warn(`Bark 加密配置无效（algorithm=${algorithm} mode=${mode} padding=${padding}），回退明文推送`);
+            return null;
+        }
+        if (!key) {
+            logger.warn('Bark 加密已开启但未填写 Key，回退明文推送');
+            return null;
+        }
+        if (key.length !== KEY_LENGTH[algorithm]) {
+            logger.warn(`Bark 加密 Key 长度不对：${algorithm} 需要 ${KEY_LENGTH[algorithm]} 位，当前 ${key.length} 位，回退明文推送`);
+            return null;
+        }
+        if (mode !== 'ECB' && iv && iv.length !== IV_LENGTH[mode]) {
+            logger.warn(`Bark 加密 IV 长度不对：${mode} 需要 ${IV_LENGTH[mode]} 位，当前 ${iv.length} 位，回退明文推送`);
+            return null;
+        }
+        // IV 留空 → encryptPush 每次随机生成（App 端以请求里的 iv 为准）
+        return { algorithm, mode, padding, key, iv: mode === 'ECB' ? '' : iv };
+    }
+
+    async function saveEncryption(cfg: {
+        algorithm?: string;
+        mode?: string;
+        padding?: string;
+        key?: string;
+        iv?: string;
+    }) {
+        if (cfg.algorithm !== undefined) await settings.update('barkNotify.encryptAlgorithm', cfg.algorithm);
+        if (cfg.mode !== undefined) await settings.update('barkNotify.encryptMode', cfg.mode);
+        if (cfg.padding !== undefined) await settings.update('barkNotify.encryptPadding', cfg.padding);
+        if (cfg.key !== undefined) await storage.secrets.set('barkEncryptKey', String(cfg.key).trim());
+        if (cfg.iv !== undefined) await storage.secrets.set('barkEncryptIv', String(cfg.iv).trim());
     }
 
     // ── 模板 ────────────────────────────────────────────────────────────────
@@ -187,27 +287,43 @@ export async function activate(context: any) {
             return false;
         }
         const level = kind === 'reply' ? str('levelReply') : str('levelUrgent');
-        const payload: Record<string, unknown> = {
-            device_key: key,
+        // 明文内容（加密时这份 JSON 整体加密进 ciphertext；明文时直接发送）
+        const content: Record<string, unknown> = {
             title: title || 'Alma',
             body: body || '',
         };
         const group = str('group');
-        if (group) payload.group = group;
-        if (level) payload.level = level;
+        if (group) content.group = group;
+        if (level) content.level = level;
         const sound = str('sound');
-        if (sound) payload.sound = sound;
+        if (sound) content.sound = sound;
         const icon = str('icon');
-        if (icon) payload.icon = icon;
+        if (icon) content.icon = icon;
         if (threadId) {
             const url = render(str('urlTemplate'), { threadId, thread: threadId });
-            if (url) payload.url = url;
+            if (url) content.url = url;
         }
+
+        const enc = await getEncryption();
+        let bodyJson: string;
+        if (enc) {
+            try {
+                const { ciphertext, iv } = encryptPush(JSON.stringify(content), enc);
+                // device_key 必须留在外层：服务端靠它查设备 token，密文里不需要
+                bodyJson = JSON.stringify({ device_key: key, ciphertext, iv });
+            } catch (err) {
+                logger.warn('Bark 加密失败，回退明文推送:', err instanceof Error ? err.message : String(err));
+                bodyJson = JSON.stringify({ device_key: key, ...content });
+            }
+        } else {
+            bodyJson = JSON.stringify({ device_key: key, ...content });
+        }
+
         try {
             const res = await fetch(`${server}/push`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json; charset=utf-8' },
-                body: JSON.stringify(payload),
+                body: bodyJson,
                 signal: AbortSignal.timeout(8000),
             });
             if (!res.ok) {
@@ -417,6 +533,126 @@ export async function activate(context: any) {
         },
     });
 
+    // 推送加密：交互式设置算法/模式/填充 + key/iv（key 与 iv 存加密 secret）
+    // 也可非交互调用：args = [algorithm, mode, padding, key, iv]
+    const cmdEncryption = commands.register('barkNotify.encryption', {
+        title: 'Bark: 设置推送加密',
+        handler: async (a0?: unknown, a1?: unknown, a2?: unknown, a3?: unknown, a4?: unknown) => {
+            // 非交互清除：args = ['clear'] → 删掉已存的 Key/IV 并关闭加密
+            if (String(a0 ?? '').toLowerCase() === 'clear') {
+                await storage.secrets.delete('barkEncryptKey');
+                await storage.secrets.delete('barkEncryptIv');
+                try {
+                    await settings.update('barkNotify.encryptEnabled', false);
+                } catch {
+                    /* ignore */
+                }
+                return { ok: true, cleared: true };
+            }
+            if (a0 !== undefined) {
+                const alg = String(a0).toUpperCase() as EncAlgorithm;
+                const md = String(a1 ?? 'CBC').toUpperCase() as EncMode;
+                const pd = String(a2 ?? 'pkcs7') === 'noPadding' ? 'noPadding' : 'pkcs7';
+                const k = String(a3 ?? '').trim();
+                const i = String(a4 ?? '').trim();
+                if (!KEY_LENGTH[alg]) return { ok: false, error: `未知算法: ${alg}` };
+                if (!(md in IV_LENGTH)) return { ok: false, error: `未知模式: ${md}` };
+                if (k.length !== KEY_LENGTH[alg]) {
+                    return { ok: false, error: `${alg} 需要 ${KEY_LENGTH[alg]} 位 Key，当前 ${k.length} 位` };
+                }
+                // IV 可留空：留空则每次推送随机生成（App 端以请求里的 iv 为准）
+                if (md !== 'ECB' && i && i.length !== IV_LENGTH[md]) {
+                    return { ok: false, error: `${md} 需要 ${IV_LENGTH[md]} 位 IV，当前 ${i.length} 位` };
+                }
+                await saveEncryption({ algorithm: alg, mode: md, padding: pd, key: k, iv: i });
+                try {
+                    await settings.update('barkNotify.encryptEnabled', true);
+                } catch {
+                    /* settings:write 未授予时保持原开关 */
+                }
+                return { ok: true, algorithm: alg, mode: md, padding: pd };
+            }
+
+            const algorithm = await ui.showQuickPick(
+                [
+                    { label: 'AES256（推荐，32 位 Key）', value: 'AES256' },
+                    { label: 'AES192（24 位 Key）', value: 'AES192' },
+                    { label: 'AES128（16 位 Key）', value: 'AES128' },
+                ],
+                { title: '加密算法（需与 Bark App 里的设置一致）' },
+            );
+            if (algorithm === undefined) return { cancelled: true };
+
+            const mode = await ui.showQuickPick(
+                [
+                    { label: 'CBC（16 位 IV，最常用）', value: 'CBC' },
+                    { label: 'GCM（12 位 IV）', value: 'GCM' },
+                    { label: 'ECB（无 IV）', value: 'ECB' },
+                ],
+                { title: '加密模式（需与 Bark App 里的设置一致）' },
+            );
+            if (mode === undefined) return { cancelled: true };
+
+            const padding = await ui.showQuickPick(
+                [
+                    { label: 'pkcs7（默认）', value: 'pkcs7' },
+                    { label: 'noPadding', value: 'noPadding' },
+                ],
+                { title: '填充方式（需与 Bark App 里的设置一致）' },
+            );
+            if (padding === undefined) return { cancelled: true };
+            const pad = String(padding) === 'noPadding' ? 'noPadding' : 'pkcs7';
+
+            const key = await ui.showInputBox({
+                title: `加密 Key（${KEY_LENGTH[algorithm as EncAlgorithm] ?? '?'} 位）`,
+                prompt: 'Bark App → 推送加密 → 加密设置里填写的 KEY，必须完全一致',
+                value: (await storage.secrets.get('barkEncryptKey')) || '',
+                password: true,
+            });
+            if (key === undefined) return { cancelled: true };
+
+            const ivLen = IV_LENGTH[mode as EncMode] ?? 0;
+            let iv = '';
+            if (ivLen > 0) {
+                const got = await ui.showInputBox({
+                    title: `加密 IV（${ivLen} 位，可留空）`,
+                    prompt: `留空则每次推送随机生成（推荐）；要固定就填 ${ivLen} 位 IV`,
+                    value: (await storage.secrets.get('barkEncryptIv')) || '',
+                    password: true,
+                });
+                if (got === undefined) return { cancelled: true };
+                iv = got;
+            }
+
+            const k = String(key).trim();
+            const i = String(iv).trim();
+            const needKey = KEY_LENGTH[algorithm as EncAlgorithm];
+            if (needKey && k.length !== needKey) {
+                ui.showWarning(`Key 长度不对：${algorithm} 需要 ${needKey} 位，你填了 ${k.length} 位`);
+                return { ok: false };
+            }
+            if (ivLen > 0 && i && i.length !== ivLen) {
+                ui.showWarning(`IV 长度不对：${mode} 需要 ${ivLen} 位，你填了 ${i.length} 位`);
+                return { ok: false };
+            }
+
+            await saveEncryption({
+                algorithm: String(algorithm),
+                mode: String(mode),
+                padding: pad,
+                key: k,
+                iv: i,
+            });
+            try {
+                await settings.update('barkNotify.encryptEnabled', true);
+            } catch {
+                /* settings:write 未授予时保持原开关 */
+            }
+            ui.showNotification('Bark 推送加密已开启并保存', { type: 'success' });
+            return { ok: true, algorithm, mode, padding: pad };
+        },
+    });
+
     logger.info('Bark 通知插件已启动');
 
     return {
@@ -428,6 +664,7 @@ export async function activate(context: any) {
             cmdSetup?.dispose?.();
             cmdConfigure?.dispose?.();
             cmdTest?.dispose?.();
+            cmdEncryption?.dispose?.();
         },
     };
 }

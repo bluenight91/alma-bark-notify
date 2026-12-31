@@ -1,8 +1,8 @@
 {
   "id": "bark-notify",
   "name": "Bark 手机通知",
-  "version": "2.0.0",
-  "description": "通过 Bark（自建或官方）把 Alma 的状态推送到 iPhone：回复完成、待回答问题、待审批。所有文案、触发条件与阈值均可配置。",
+  "version": "2.1.0",
+  "description": "通过 Bark（自建或官方）把 Alma 的状态推送到 iPhone：回复完成、待回答问题、待审批。所有文案、触发条件与阈值均可配置，支持 Bark 官方推送加密。",
   "author": { "name": "bluenight91" },
   "main": "main.ts",
   "engines": { "alma": ">=0.1.0" },
@@ -13,7 +13,8 @@
     "commands": [
       { "id": "barkNotify.setup", "title": "Bark: 设置服务器与设备 Key" },
       { "id": "barkNotify.configure", "title": "Bark: 直接写入服务器与 Key" },
-      { "id": "barkNotify.test", "title": "Bark: 发送测试推送" }
+      { "id": "barkNotify.test", "title": "Bark: 发送测试推送" },
+      { "id": "barkNotify.encryption", "title": "Bark: 设置推送加密" }
     ],
     "configuration": {
       "title": "Bark 手机通知",
@@ -59,6 +60,29 @@
           "type": "string",
           "default": "alma://thread/{threadId}",
           "description": "点击通知跳转的 URL 模板，可用 {threadId}、{thread}。留空则不可点击跳转。"
+        },
+        "barkNotify.encryptEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "启用 Bark 官方推送加密。关闭时按明文推送，保持旧行为。"
+        },
+        "barkNotify.encryptAlgorithm": {
+          "type": "string",
+          "default": "AES256",
+          "enum": ["AES128", "AES192", "AES256"],
+          "description": "推送加密算法，需与 Bark App → 推送加密 → 加密设置里选择的一致。"
+        },
+        "barkNotify.encryptMode": {
+          "type": "string",
+          "default": "CBC",
+          "enum": ["CBC", "ECB", "GCM"],
+          "description": "推送加密模式，需与 Bark App 里选择的一致。"
+        },
+        "barkNotify.encryptPadding": {
+          "type": "string",
+          "default": "pkcs7",
+          "enum": ["pkcs7", "noPadding"],
+          "description": "推送加密填充方式，需与 Bark App 里选择的一致。"
         },
         "barkNotify.notifyReplies": {
           "type": "boolean",
